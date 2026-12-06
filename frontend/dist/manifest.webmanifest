@@ -1,0 +1,18 @@
+{
+  "name": "QuantPred Pro — Stock Forecasting",
+  "short_name": "QuantPred",
+  "description": "AI-powered India & US stock forecasting, screeners, and personal watchlists.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0E17",
+  "theme_color": "#0A0E17",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

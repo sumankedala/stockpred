@@ -4,7 +4,7 @@ import {
   Search, Plus, Trash2, TrendingUp, TrendingDown, RefreshCw,
   Database, Cpu, Globe, Send, LineChart, Sparkles, Clock,
   Info, BarChart2, MessageSquare, ChevronRight, X, User,
-  Sliders, Users, Lock, Settings, Key, Activity
+  Sliders, Users, Lock, Settings, Key, Activity, FileDown
 
 } from 'lucide-react';
 import { StockChart } from './components/StockChart';
@@ -12,6 +12,7 @@ import { MasterAnalysisChart } from './components/MasterAnalysisChart';
 import { ShouldIInvestTab } from './components/ShouldIInvestTab';
 import { WhenToInvestTab } from './components/WhenToInvestTab';
 import { NasdaqSignalsTab } from './components/NasdaqSignalsTab';
+import { StockReportPrintView } from './components/StockReportPrintView';
 
 interface WatchlistItem {
 
@@ -137,7 +138,9 @@ const StocksTicker = ({ stocks }: { stocks: any[] }) => {
   );
 };
 
-const GOOGLE_CLIENT_ID = "863372782365-2phbet89mckiejj7bvm2ntbi43n5kc3l.apps.googleusercontent.com"; // Can be updated by user in production
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || "863372782365-2phbet89mckiejj7bvm2ntbi43n5kc3l.apps.googleusercontent.com";
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}${path}`);
 
 export default function App() {
   // Global States
@@ -166,6 +169,7 @@ export default function App() {
   const [token, setToken] = useState<string>(() => localStorage.getItem('jwtToken') || '');
   const [loginUsername, setLoginUsername] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
+  const [isRegisterMode, setIsRegisterMode] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string>('');
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState<boolean>(false);
 
@@ -175,7 +179,8 @@ export default function App() {
     if (activeToken) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
-    return fetch(input, { ...init, headers });
+    const target = typeof input === 'string' ? apiUrl(input) : input;
+    return fetch(target, { ...init, headers });
   };
 
   // Responsive Mobile Tab State
@@ -238,6 +243,8 @@ export default function App() {
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string>('');
   const [isServerWarmingUp, setIsServerWarmingUp] = useState<boolean>(false);
   const isFirstPing = useRef<boolean>(true);
+  const [checkedSymbols, setCheckedSymbols] = useState<string[]>([]);
+  const [isPreparingPdf, setIsPreparingPdf] = useState<boolean>(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -246,7 +253,7 @@ export default function App() {
     let timer: any;
     const checkServer = async () => {
       try {
-        const res = await fetch('/api/ping');
+        const res = await fetch(apiUrl('/api/ping'));
         if (res.ok) {
           if (isServerWarmingUp) {
             setIsServerWarmingUp(false);
@@ -623,6 +630,44 @@ export default function App() {
     }
   };
 
+  const toggleCheckSymbol = (symbol: string, e: React.SyntheticEvent) => {
+    e.stopPropagation();
+    setCheckedSymbols((prev) =>
+      prev.includes(symbol) ? prev.filter((s) => s !== symbol) : [...prev, symbol]
+    );
+  };
+
+  const handleDownloadStockPdf = async (symbol: string, e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    if (isPreparingPdf) return;
+    setIsPreparingPdf(true);
+    const prevTitle = document.title;
+    try {
+      if (symbol !== selectedSymbol) {
+        setSelectedSymbol(symbol);
+      }
+      const tasks: Promise<unknown>[] = [];
+      if (!masterAnalysis || masterAnalysis.symbol !== symbol) {
+        tasks.push(runMasterAnalysis(symbol, selectedCriteria));
+      }
+      if (!investAnalysis || symbol !== selectedSymbol) {
+        tasks.push(fetchInvestAnalysis(symbol));
+      }
+      if (!whenToInvestData || whenToInvestData.symbol !== symbol) {
+        tasks.push(fetchWhenToInvestAnalysis(symbol));
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+      document.title = `${symbol} - Complete Stock Analysis`;
+      await new Promise((r) => setTimeout(r, 1200));
+      window.print();
+    } finally {
+      document.title = prevTitle;
+      setIsPreparingPdf(false);
+    }
+  };
+
   // Handle AI Chat submissions
   const handleSendChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -660,28 +705,40 @@ export default function App() {
     }
   };
 
-  // Login authentication wall handler
+  // Login / Sign Up authentication wall handler
+  const applyAuthSession = (data: any) => {
+    setCurrentUser({ username: data.username, role: data.role });
+    setToken(data.token);
+    localStorage.setItem('jwtToken', data.token);
+    localStorage.setItem('currentUser', JSON.stringify({ username: data.username, role: data.role }));
+    const prefMarket = data?.preferences?.default_market;
+    if (prefMarket === 'IN' || prefMarket === 'US') {
+      setSelectedMarket(prefMarket);
+      localStorage.setItem('selectedMarket', prefMarket);
+      setSelectedSymbol(prefMarket === 'IN' ? 'RELIANCE.NS' : 'GOOGL');
+    }
+    setIsAuthenticated(true);
+    fetchUserKeys(data.username);
+    setLoginUsername('');
+    setLoginPassword('');
+  };
+
   const handleAppLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    const endpoint = isRegisterMode ? '/api/auth/register' : '/api/admin/login';
     try {
-      const resp = await fetch('/api/admin/login', {
+      const resp = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: loginUsername, password: loginPassword })
       });
       if (resp.ok) {
         const data = await resp.json();
-        setCurrentUser({ username: data.username, role: data.role });
-        setToken(data.token);
-        localStorage.setItem('jwtToken', data.token);
-        localStorage.setItem('currentUser', JSON.stringify({ username: data.username, role: data.role }));
-        setIsAuthenticated(true);
-        fetchUserKeys(data.username);
-        setLoginUsername('');
-        setLoginPassword('');
+        applyAuthSession(data);
       } else {
-        setLoginError('Invalid username or password credentials');
+        const errInfo = await resp.json().catch(() => ({}));
+        setLoginError(errInfo.detail || (isRegisterMode ? 'Could not create account' : 'Invalid username or password credentials'));
       }
     } catch (err) {
       setLoginError('Error establishing secure auth session');
@@ -778,16 +835,20 @@ export default function App() {
     }
   };
 
-  // Market Selection change handler
+  // Market Selection change handler (persisted to user profile)
   const handleMarketChange = (market: 'US' | 'IN') => {
     if (market === selectedMarket) return;
     setSelectedMarket(market);
     localStorage.setItem('selectedMarket', market);
     setComparisonSymbols([]);
-    if (market === 'IN') {
-      setSelectedSymbol('RELIANCE.NS');
-    } else {
-      setSelectedSymbol('GOOGL');
+    const nextSymbol = market === 'IN' ? 'RELIANCE.NS' : 'GOOGL';
+    setSelectedSymbol(nextSymbol);
+    if (isAuthenticated) {
+      authFetch('/api/user/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ default_market: market, default_symbol: nextSymbol }),
+      }).catch(() => {});
     }
   };
 
@@ -905,10 +966,23 @@ export default function App() {
                   type="submit"
                   className="w-full py-2.5 bg-brandBlue hover:bg-blue-600 transition-all font-bold text-xs text-white rounded-xl mt-2 flex items-center justify-center gap-1.5 shadow-md shadow-brandBlue/20"
                 >
-                  <span>Authenticate Account</span>
+                  <span>{isRegisterMode ? 'Create Free Account' : 'Authenticate Account'}</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </form>
+
+              <div className="text-center mt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegisterMode(!isRegisterMode);
+                    setLoginError('');
+                  }}
+                  className="text-[11px] text-brandBlue hover:underline font-semibold"
+                >
+                  {isRegisterMode ? 'Already have an account? Sign In' : 'New user? Create a free profile'}
+                </button>
+              </div>
 
               <div className="relative flex py-3 items-center">
                 <div className="flex-grow border-t border-darkBorder/30"></div>
@@ -923,19 +997,14 @@ export default function App() {
                     if (!token) return;
                     setLoginError('');
                     try {
-                      const resp = await fetch('/api/auth/google', {
+                      const resp = await fetch(apiUrl('/api/auth/google'), {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ token })
                       });
                       if (resp.ok) {
                         const data = await resp.json();
-                        setCurrentUser({ username: data.username, role: data.role });
-                        setToken(data.token);
-                        localStorage.setItem('jwtToken', data.token);
-                        localStorage.setItem('currentUser', JSON.stringify({ username: data.username, role: data.role }));
-                        setIsAuthenticated(true);
-                        fetchUserKeys(data.username);
+                        applyAuthSession(data);
                       } else {
                         const errInfo = await resp.json();
                         setLoginError(errInfo.detail || 'Google authentication failed');
@@ -997,7 +1066,8 @@ export default function App() {
 
   // ================================= RENDER MAIN WORKSPACE (AUTHENTICATED) =================================
   return (
-    <div className="flex flex-col min-h-screen bg-[#080A10] text-slate-100 font-sans">
+    <>
+    <div className="no-print flex flex-col min-h-screen bg-[#080A10] text-slate-100 font-sans">
       <StocksTicker stocks={tickerStocks} />
 
       {isServerWarmingUp && (
@@ -1323,6 +1393,7 @@ export default function App() {
             ) : (
               marketFilteredWatchlist.map((stock) => {
                 const isSelected = stock.symbol === selectedSymbol;
+                const isChecked = checkedSymbols.includes(stock.symbol);
                 const isPositive = stock.changePercent >= 0;
 
                 return (
@@ -1340,6 +1411,14 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => toggleCheckSymbol(stock.symbol, e)}
+                          onClick={(e) => e.stopPropagation()}
+                          title={`Select ${stock.symbol} for PDF export`}
+                          className="w-3.5 h-3.5 accent-brandBlue rounded cursor-pointer"
+                        />
                         <span className="text-xs font-black text-white">{stock.symbol}</span>
                         {(() => {
                           const signal = stock.investSignal || 'hold';
@@ -1371,13 +1450,26 @@ export default function App() {
                         </span>
                       </div>
 
-                      <button
-                        onClick={(e) => handleRemoveFromWatchlist(stock.symbol, e)}
-                        className="p-1 hover:bg-slate-800 rounded transition-all text-slate-500 hover:text-brandRed"
-                        title="Remove from watchlist"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        {isChecked && (
+                          <button
+                            onClick={(e) => handleDownloadStockPdf(stock.symbol, e)}
+                            disabled={isPreparingPdf}
+                            className="px-2 py-1 bg-brandBlue/20 hover:bg-brandBlue/35 border border-brandBlue/40 rounded-lg text-[10px] font-bold text-brandBlue flex items-center gap-1 transition-all disabled:opacity-50"
+                            title={`Download complete ${stock.symbol} analysis as PDF`}
+                          >
+                            <FileDown className="w-3 h-3" />
+                            <span>{isPreparingPdf && selectedSymbol === stock.symbol ? '...' : 'PDF'}</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={(e) => handleRemoveFromWatchlist(stock.symbol, e)}
+                          className="p-1 hover:bg-slate-800 rounded transition-all text-slate-500 hover:text-brandRed"
+                          title="Remove from watchlist"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="flex items-end justify-between mt-1">
@@ -1572,13 +1664,24 @@ export default function App() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => handleAddToWatchlist(selectedSymbol)}
-                  className="px-2.5 py-1.5 border border-darkBorder/80 bg-slate-950/40 hover:bg-slate-900 rounded-xl text-slate-400 hover:text-white transition-all text-[10px] font-bold flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Watch</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={(e) => handleDownloadStockPdf(selectedSymbol, e)}
+                    disabled={isPreparingPdf}
+                    className="px-2.5 py-1.5 border border-brandBlue/40 bg-brandBlue/15 hover:bg-brandBlue/25 rounded-xl text-brandBlue hover:text-white transition-all text-[10px] font-bold flex items-center gap-1 disabled:opacity-50"
+                    title={`Download complete ${selectedSymbol} analysis as PDF`}
+                  >
+                    <FileDown className="w-3 h-3" />
+                    <span>{isPreparingPdf ? 'Preparing PDF...' : 'Download PDF'}</span>
+                  </button>
+                  <button
+                    onClick={() => handleAddToWatchlist(selectedSymbol)}
+                    className="px-2.5 py-1.5 border border-darkBorder/80 bg-slate-950/40 hover:bg-slate-900 rounded-xl text-slate-400 hover:text-white transition-all text-[10px] font-bold flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Watch</span>
+                  </button>
+                </div>
               </div>
 
               {/* CORE PRICE CHART */}
@@ -2574,6 +2677,23 @@ export default function App() {
       </div>
 
     </div>
+    <StockReportPrintView
+      symbol={selectedSymbol}
+      chartData={chartData}
+      forecastData={forecastData}
+      fundamentals={fundamentals}
+      news={news}
+      masterAnalysis={masterAnalysis}
+      investAnalysis={investAnalysis}
+      whenToInvestData={whenToInvestData}
+      chartRange={chartRange}
+      forecastHorizon={forecastHorizon}
+      selectedModel={selectedModel}
+      showForecast={showForecast}
+      useTripleBarrier={useTripleBarrier}
+      getCurrencySymbol={getCurrencySymbol}
+    />
+    </>
   );
 }
 
